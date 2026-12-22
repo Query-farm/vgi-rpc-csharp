@@ -66,6 +66,12 @@ public sealed class OutputCollector(Schema outputSchema, long? responseLimitByte
             throw new InvalidOperationException("OutputCollector.Emit() was called more than once in a single turn — a stream turn emits at most one data batch.");
         }
 
+        // Here, where the client can still be told; the writer would fail past the point of reporting it.
+        if (batch.ColumnCount != batch.Schema.FieldsList.Count)
+        {
+            throw new ArgumentException($"The emitted batch has {batch.ColumnCount} column(s), but its schema declares {batch.Schema.FieldsList.Count}.", nameof(batch));
+        }
+
         EmittedBatch = batch;
         EmittedMetadata = metadata;
     }

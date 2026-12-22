@@ -181,4 +181,22 @@ public sealed class WireWriterReaderTests
         Assert.Equal(2L, ((Int64Array)second!.Batch.Column(0)).Values[0]);
         Assert.Null(third);
     }
+
+    [Fact]
+    public async Task ABatchThatFailsToWrite_LeavesTheStreamWithoutEos()
+    {
+        var schema = new Schema([new Field("a", Int64Type.Default, true), new Field("b", Int64Type.Default, true)], metadata: null);
+        using var batch = new RecordBatch(schema, [new Int64Array.Builder().Append(1).Build()], 1);
+        using var stream = new MemoryStream();
+        long afterFailure;
+        await using (var writer = new WireWriter(stream, schema))
+        {
+            await writer.WriteStartAsync();
+            await Assert.ThrowsAnyAsync<Exception>(() => writer.WriteBatchAsync(new AnnotatedBatch(batch, null)));
+            afterFailure = stream.Length;
+            await Assert.ThrowsAsync<InvalidOperationException>(() => writer.WriteEosAsync());
+        }
+
+        Assert.Equal(afterFailure, stream.Length);
+    }
 }

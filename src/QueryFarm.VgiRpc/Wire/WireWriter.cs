@@ -21,6 +21,7 @@ public sealed class WireWriter : IAsyncDisposable
     private readonly ArrowStreamWriter _writer;
     private readonly Stream _stream;
     private bool _ended;
+    private bool _failed;
 
     public WireWriter(Stream stream, Schema schema)
     {
@@ -46,7 +47,24 @@ public sealed class WireWriter : IAsyncDisposable
         _stream.FlushAsync(cancellationToken);
 
     public Task WriteBatchAsync(AnnotatedBatch batch, CancellationToken cancellationToken = default) =>
-        _writer.WriteRecordBatchAsync(batch.Batch, batch.Metadata, cancellationToken);
+        WriteRecordBatchAsync(batch.Batch, batch.Metadata, cancellationToken);
+
+    /// <summary>
+    /// A batch that fails to write leaves the stream short of data, or cut mid-message. It must
+    /// then never get its EOS marker: the reader would take what it has for the whole result.
+    /// </summary>
+    private async Task WriteRecordBatchAsync(RecordBatch batch, IReadOnlyDictionary<string, string>? metadata, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await _writer.WriteRecordBatchAsync(batch, metadata, cancellationToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            _failed = true;
+            throw;
+        }
+    }
 
     /// <summary>
     /// Writes a framework-owned batch and disposes it after the asynchronous write completes.
@@ -58,7 +76,7 @@ public sealed class WireWriter : IAsyncDisposable
     {
         using (batch)
         {
-            await _writer.WriteRecordBatchAsync(batch, metadata, cancellationToken).ConfigureAwait(false);
+            await WriteRecordBatchAsync(batch, metadata, cancellationToken).ConfigureAwait(false);
         }
     }
 
@@ -68,6 +86,11 @@ public sealed class WireWriter : IAsyncDisposable
         if (_ended)
         {
             return;
+        }
+
+        if (_failed)
+        {
+            throw new InvalidOperationException("A batch failed to write, so this IPC stream cannot be ended cleanly.");
         }
 
         await _writer.WriteEndAsync(cancellationToken).ConfigureAwait(false);
@@ -80,7 +103,8 @@ public sealed class WireWriter : IAsyncDisposable
 
     /// <summary>
     /// Writes the EOS marker if it hasn't been written yet (a safety net for callers who forget
-    /// to call <see cref="WriteEosAsync"/> explicitly on the success path), then disposes the
+    /// to call <see cref="WriteEosAsync"/> explicitly on the success path) and no batch failed to
+    /// write, then disposes the
     /// wrapped writer without touching the underlying channel. Failures while writing that
     /// trailing EOS (e.g. the channel is already broken) are swallowed — Dispose must not throw,
     /// and the caller has already gotten to decide whether the exchange succeeded.

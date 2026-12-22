@@ -77,4 +77,15 @@ public sealed class OutputCollectorTests
 
         Assert.Null(collector.TakeEmittedBatch());
     }
+
+    [Fact]
+    public void Emit_WithFewerColumnsThanTheSchema_Throws()
+    {
+        var schema = new Schema([new Field("a", Apache.Arrow.Types.Int64Type.Default, true), new Field("b", Apache.Arrow.Types.Int64Type.Default, true)], metadata: null);
+        using var collector = new OutputCollector(schema);
+        using var batch = new RecordBatch(schema, [new Int64Array.Builder().Append(1).Build()], 1);
+
+        Assert.Throws<ArgumentException>(() => collector.Emit(batch));
+        Assert.Null(collector.EmittedBatch);
+    }
 }
